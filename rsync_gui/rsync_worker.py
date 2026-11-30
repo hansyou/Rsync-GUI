@@ -3,10 +3,11 @@
 import json
 import os
 import subprocess
+import tempfile
 import threading
 from datetime import datetime, timezone
 
-from . import remote_models
+from . import remote_models, secret_store
 from .models import get_task
 
 
@@ -68,6 +69,28 @@ def tail_log(text, max_lines=200):
     if len(lines) <= max_lines:
         return text
     return "\n".join(lines[-max_lines:])
+
+
+def _prepare_ssh_askpass(passphrase):
+    """
+    为带密码短语的 SSH 私钥生成 SSH_ASKPASS 辅助脚本。
+    脚本内容固定输出环境变量 RSYNC_GUI_SSH_PASS，passphrase 本身不落盘。
+    返回 (附加环境变量 dict, 脚本路径)，调用方用完后删除脚本。
+    """
+    fd, path = tempfile.mkstemp(prefix="rsync_gui_askpass_", suffix=".sh")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write('#!/bin/sh\nprintf \'%s\\n\' "$RSYNC_GUI_SSH_PASS"\n')
+    os.chmod(path, 0o700)
+    env = {
+        "SSH_ASKPASS": path,
+        # OpenSSH >= 8.4：强制使用 SSH_ASKPASS，即使存在终端
+        "SSH_ASKPASS_REQUIRE": "force",
+        "RSYNC_GUI_SSH_PASS": passphrase,
+    }
+    # 旧版 OpenSSH 需要 DISPLAY 非空才会启用 SSH_ASKPASS
+    if not os.environ.get("DISPLAY"):
+        env["DISPLAY"] = ":0"
+    return env, path
 
 
 def build_rsync_cmd(task, remote=False):
@@ -181,6 +204,24 @@ def run_task(task_id, socketio=None, remote=False):
 
     source = task["source"]
 
+    # SSH 私钥密码短语：经 SSH_ASKPASS 非交互式传入（仅远程任务，运行时才解密）
+    popen_env = None
+    askpass_path = None
+    if remote:
+        enc = task.get("ssh_key_pass_enc", "")
+        # 兼容未迁移的明文列
+        passphrase = (
+            secret_store.decrypt(enc) if enc else (task.get("ssh_key_pass") or "")
+        )
+        if enc and not passphrase:
+            log_entry["output"] += (
+                "\n[警告] 私钥口令解密失败（secret.key 与密文不匹配？），"
+                "将按无私钥密码执行\n"
+            )
+        if passphrase:
+            extra_env, askpass_path = _prepare_ssh_askpass(passphrase)
+            popen_env = {**os.environ, **extra_env}
+
     for target in targets:
         full_cmd = cmd + [source, target]
 
@@ -192,6 +233,7 @@ def run_task(task_id, socketio=None, remote=False):
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                env=popen_env,
             )
 
             # 记录进程以便强制停止
@@ -238,6 +280,13 @@ def run_task(task_id, socketio=None, remote=False):
         log_entry["exit_code"] = 0
 
     log_entry["running"] = False
+
+    # 清理 askpass 辅助脚本
+    if askpass_path:
+        try:
+            os.remove(askpass_path)
+        except OSError:
+            pass
 
     # 持久化到磁盘
     save_log_to_disk(task_id, dict(log_entry), remote=remote)

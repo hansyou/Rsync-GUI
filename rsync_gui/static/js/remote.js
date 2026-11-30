@@ -4,6 +4,7 @@ var remoteModalOverlay = null;
 var remoteModalTitle = null;
 var remoteTaskForm = null;
 var remoteFormErrors = null;
+var sshPassCleared = false;
 
 function initRemoteModal(overlay, title, form, errors) {
     remoteModalOverlay = overlay;
@@ -21,6 +22,19 @@ function openRemoteModal(title, taskData) {
         document.getElementById("remote-task-id").value = taskData.id || "";
         document.getElementById("remote-name").value = taskData.name || "";
         document.getElementById("ssh_key").value = taskData.ssh_key || "";
+        // 口令 write-only：绝不回填，只根据状态设置提示与清除按钮
+        sshPassCleared = false;
+        var passInput = document.getElementById("ssh_key_pass");
+        var passClearBtn = document.getElementById("ssh_key_pass_clear_btn");
+        passInput.value = "";
+        if (taskData.ssh_key_pass_set) {
+            passInput.placeholder = "已设置（留空保持不变）";
+            passClearBtn.style.display = "";
+            passClearBtn.textContent = "清除已保存口令";
+        } else {
+            passInput.placeholder = "留空表示私钥无密码";
+            passClearBtn.style.display = "none";
+        }
         document.getElementById("remote-source").value = taskData.source || "";
         document.getElementById("remote-targets").value = formatTargets(
             taskData.targets || "[]",
@@ -44,6 +58,12 @@ function openRemoteModal(title, taskData) {
             taskData.dry_run !== 0;
     } else {
         document.getElementById("remote-task-id").value = "";
+        sshPassCleared = false;
+        var passInputNew = document.getElementById("ssh_key_pass");
+        passInputNew.value = "";
+        passInputNew.placeholder = "留空表示私钥无密码";
+        document.getElementById("ssh_key_pass_clear_btn").style.display =
+            "none";
         document.getElementById("remote-verbose").checked = true;
         document.getElementById("remote-compress").checked = false;
         document.getElementById("remote-delete_mode").checked = true;
@@ -60,10 +80,26 @@ function closeRemoteModal() {
     remoteFormErrors.textContent = "";
 }
 
+function toggleClearSshPass() {
+    sshPassCleared = !sshPassCleared;
+    var input = document.getElementById("ssh_key_pass");
+    var btn = document.getElementById("ssh_key_pass_clear_btn");
+    if (sshPassCleared) {
+        input.value = "";
+        input.placeholder = "保存后将清除已保存口令";
+        btn.textContent = "撤销清除";
+    } else {
+        input.placeholder = "已设置（留空保持不变）";
+        btn.textContent = "清除已保存口令";
+    }
+}
+
 function buildRemoteFormData() {
     return {
         name: document.getElementById("remote-name").value.trim(),
         ssh_key: document.getElementById("ssh_key").value.trim(),
+        ssh_key_pass: document.getElementById("ssh_key_pass").value,
+        ssh_key_pass_clear: sshPassCleared,
         source: document.getElementById("remote-source").value.trim(),
         targets: formatTargetsForSubmit(
             document.getElementById("remote-targets").value,

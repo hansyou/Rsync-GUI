@@ -11,6 +11,7 @@
 - 入口：`main.py` → `rsync_gui/app.py:main()`；默认监听 `0.0.0.0:9765`（`async_mode="threading"`）
 - 数据目录：环境变量 `RSYNC_GUI_DATA`（未设置时默认 `./data`，Docker 内为 `/app/data`）
   - SQLite 库：`tasks.db` / `remote_tasks.db` / `rclone_tasks.db`
+  - `secret.key`：SSH 私钥口令的 Fernet 加密密钥（0600，自动生成；备份数据目录需一并保管）
   - 运行日志：`logs/task_{id}.json` / `remote_task_{id}.json` / `rclone_task_{id}.json`（JSON，读取时只保留末 200 行）
 - Docker / 打包：PyInstaller 单文件（见「开发、编译与发布」）；Docker 环境变量 `RCLONE_CONFIG`、`XDG_CACHE_HOME` 也指向数据卷
 
@@ -26,6 +27,7 @@ rsync_gui/
 ├── remote_routes.py   # Blueprint "remote"  → /api/remote/*
 ├── rclone_routes.py   # Blueprint "rclone"  → /api/rclone/*
 ├── rsync_worker.py    # rsync 命令构建/执行/停止/日志（含 rclone_worker 共用的日志与进程管理）
+├── secret_store.py    # 口令加密存储（Fernet + data/secret.key，write-only）
 ├── rclone_worker.py   # rclone sync/copy 执行器
 ├── scheduler.py       # APScheduler cron 调度（add/remove_task_timer）
 ├── templates/index.html   # 唯一页面（三个表单弹窗 + 日志弹窗）
@@ -46,10 +48,14 @@ systemd/    # rsync-gui.service（systemd 部署示例）
 - 数据库迁移：`migrate_db()` 系列函数用 `ALTER TABLE ADD COLUMN` 补列，新增字段需在对应 `*_models.py` 中同时改 `CREATE TABLE` 和 `migrate_db()`。
 - 执行与日志（`rsync_worker.py`）：
   - `build_rsync_cmd(task, remote)` 构建命令；远程任务从路径解析 host/port 后拼接 `-e "ssh -p PORT [-i 私钥]"`，支持自定义 SSH 私钥路径
+  - SSH 私钥密码短语（`ssh_key_pass_enc`，可选）：**write-only 加密存储**（`secret_store.py`，Fernet，密钥文件 `data/secret.key`）。
+    API 不回传（GET 只给 `ssh_key_pass_set`），导出剔除；编辑语义：留空=不变、填入=覆盖、`ssh_key_pass_clear`=清除。
+    执行时才解密，经 `SSH_ASKPASS` 辅助脚本以环境变量 `RSYNC_GUI_SSH_PASS` 注入（`SSH_ASKPASS_REQUIRE=force`），不落盘、任务结束删脚本（见 `_prepare_ssh_askpass`）
   - 内存字典 `task_logs` / `_running_procs` 管理运行中进程；执行过程经 `socketio.emit` 推送 `log` / `task_finished` 事件
   - 保存前命令预览：`POST /api/tasks/preview`（三类各有对应端点）
 - 调度（`scheduler.py`）：cron 表达式为空则不启用定时；增删任务后需同步 add/remove timer。
 - 备份还原：`GET /api/tasks/export`（JSON 下载，含本地+远程+网盘）、`POST /api/tasks/import`（同名跳过）。
+  **口令不随备份导出**（strip 时剔除 `ssh_key_pass*`），前端在导出/导入完成时提醒用户重新输入 passphrase；导入旧明文记录会自动加密入库。
 
 ## 前端架构要点
 
@@ -105,7 +111,7 @@ systemd/    # rsync-gui.service（systemd 部署示例）
 
 - Python ≥ 3.12，依赖用 uv 管理：`uv sync`（升级到最新版 `uv sync -U`，可能出兼容性问题）
 - 本地启动：`uv run main.py`（端口 9765）
-- 依赖：Flask、Flask-SocketIO、APScheduler、PyInstaller（见 `pyproject.toml`）
+- 依赖：Flask、Flask-SocketIO、APScheduler、cryptography（口令加密）、PyInstaller（见 `pyproject.toml`）
 
 ### 打包为单文件（PyInstaller）
 
@@ -124,6 +130,7 @@ uv run pyinstaller --onefile --name rsync-gui \
     --collect-all pytz \
     --collect-all tzlocal \
     --collect-all sqlalchemy \
+    --collect-all cryptography \
     --add-data rsync_gui/templates:rsync_gui/templates \
     --add-data rsync_gui/static:rsync_gui/static \
     main.py
@@ -160,6 +167,7 @@ docker build -f docker/Dockerfile -t hansyou/rsync-gui:latest .
 ## 关键约定与联动清单
 
 - 版本号同时出现在 `pyproject.toml` 和 `index.html`（`.app-version`）中，发布时两处同步。
+- SSH 私钥口令为 write-only 机密：任何 API 响应、导出文件都不得包含口令（明文或密文）；改字段时保持「留空=不变，填入=覆盖，clear=清除」语义。
 - 新建任务默认：演习模式（dry-run）开启、排除规则预填 `.Trash-*` 与 `.DS_Store`；rsync 固定启用归档模式。
 - 「导出配置 / 还原配置」按钮调用 `backup.js` 的 `exportAllTasks()` / `importAllTasks()`。
 - 修改任务字段时的联动点：对应 `*_models.py`（建表 + 迁移）→ `*_routes.py`（校验/预览/CRUD）→ worker 命令构建 → 前端表单（`index.html` + 对应 js）→ `renderTaskCard()`（卡片展示）→ 备份导出/导入逻辑 → 本文件。

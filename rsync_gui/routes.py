@@ -293,6 +293,10 @@ def api_export_tasks():
                 "running",
                 "exit_code",
                 "targets_list",
+                # 口令不随备份导出（write-only），还原后需重新输入
+                "ssh_key_pass",
+                "ssh_key_pass_enc",
+                "ssh_key_pass_set",
             ):
                 r.pop(k, None)
             result.append(r)

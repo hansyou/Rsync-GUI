@@ -38,6 +38,10 @@ def api_get_tasks():
             "running", False
         )
         t["targets_list"] = json.loads(t.get("targets", "[]"))
+        # 口令 write-only：只返回是否已设置，绝不回传密文/明文
+        legacy = t.pop("ssh_key_pass", "")
+        enc = t.pop("ssh_key_pass_enc", "")
+        t["ssh_key_pass_set"] = bool(enc or legacy)
         result.append(t)
     return jsonify(result)
 

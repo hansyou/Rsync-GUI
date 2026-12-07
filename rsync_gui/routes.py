@@ -297,6 +297,8 @@ def api_export_tasks():
                 "ssh_key_pass",
                 "ssh_key_pass_enc",
                 "ssh_key_pass_set",
+                # 0.3.0 移除的旧字段
+                "preserve_times",
             ):
                 r.pop(k, None)
             result.append(r)

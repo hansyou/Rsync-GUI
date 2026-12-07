@@ -20,7 +20,7 @@
         <header class="app-header">
             <div class="header-inner">
                 <div class="app-title">
-                    Rsync-GUI<span class="app-version">v0.2.5</span
+                    Rsync-GUI<span class="app-version">v0.2</span
                     ><span>备份任务管理</span>
                 </div>
                 <div class="header-actions">
@@ -141,11 +141,18 @@
                                 >rsync 选项
                                 <span
                                     class="tip-icon"
-                                    title="1. 固定启用归档模式&#10;2. 应先使用演习模式，确认无误再正式运行&#10;3. 大文件压缩传输反而会降低传输速度，增加 CPU 开销"
+                                    title="1. 归档模式 = -a（递归、保留时间、权限、软链接等）&#10;2. 不勾选则仅 -rlt（递归、软链接、保留时间）&#10;3. 应先使用演习模式，确认无误再正式运行&#10;4. 大文件压缩传输反而会降低传输速度，增加 CPU 开销"
                                     >ⓘ</span
                                 >
                             </label>
                             <div class="checkbox-group">
+                                <label
+                                    ><input
+                                        type="checkbox"
+                                        id="archive_mode"
+                                        checked
+                                    />归档模式</label
+                                >
                                 <label
                                     ><input
                                         type="checkbox"
@@ -159,12 +166,6 @@
                                         id="compress"
                                         checked
                                     />压缩传输</label
-                                >
-                                <label
-                                    ><input
-                                        type="checkbox"
-                                        id="preserve_times"
-                                    />保留修改时间</label
                                 >
                                 <label
                                     ><input
@@ -338,11 +339,18 @@
                                 >rsync 选项
                                 <span
                                     class="tip-icon"
-                                    title="1. 固定启用归档模式&#10;2. 应先使用演习模式，确认无误再正式运行&#10;3. 大文件压缩传输反而会降低传输速度，增加 CPU 开销"
+                                    title="1. 归档模式 = -a（递归、保留时间、权限、软链接等）&#10;2. 不勾选则仅 -rlt（递归、软链接、保留时间）&#10;3. 应先使用演习模式，确认无误再正式运行&#10;4. 大文件压缩传输反而会降低传输速度，增加 CPU 开销"
                                     >ⓘ</span
                                 >
                             </label>
                             <div class="checkbox-group">
+                                <label
+                                    ><input
+                                        type="checkbox"
+                                        id="remote-archive_mode"
+                                        checked
+                                    />归档模式</label
+                                >
                                 <label
                                     ><input
                                         type="checkbox"
@@ -356,12 +364,6 @@
                                         id="remote-compress"
                                         checked
                                     />压缩传输</label
-                                >
-                                <label
-                                    ><input
-                                        type="checkbox"
-                                        id="remote-preserve_times"
-                                    />保留修改时间</label
                                 >
                                 <label
                                     ><input

@@ -39,12 +39,12 @@ function openRemoteModal(title, taskData) {
         document.getElementById("remote-targets").value = formatTargets(
             taskData.targets || "[]",
         );
+        document.getElementById("remote-archive_mode").checked =
+            taskData.archive_mode !== 0;
         document.getElementById("remote-verbose").checked =
             taskData.verbose !== 0;
         document.getElementById("remote-compress").checked =
             !!taskData.compress;
-        document.getElementById("remote-preserve_times").checked =
-            !!taskData.preserve_times;
         document.getElementById("remote-delete_mode").checked =
             !!taskData.delete_mode;
         document.getElementById("remote-excludes").value =
@@ -65,6 +65,7 @@ function openRemoteModal(title, taskData) {
         document.getElementById("ssh_key_pass_clear_btn").style.display =
             "none";
         document.getElementById("remote-verbose").checked = true;
+        document.getElementById("remote-archive_mode").checked = true;
         document.getElementById("remote-compress").checked = false;
         document.getElementById("remote-delete_mode").checked = true;
         document.getElementById("remote-dry_run").checked = true;
@@ -106,8 +107,7 @@ function buildRemoteFormData() {
         ),
         verbose: document.getElementById("remote-verbose").checked,
         compress: document.getElementById("remote-compress").checked,
-        preserve_times: document.getElementById("remote-preserve_times")
-            .checked,
+        archive_mode: document.getElementById("remote-archive_mode").checked,
         delete_mode: document.getElementById("remote-delete_mode").checked,
         dry_run: document.getElementById("remote-dry_run").checked,
         excludes: document.getElementById("remote-excludes").value,

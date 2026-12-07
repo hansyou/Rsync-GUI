@@ -27,8 +27,8 @@ function openModal(title, taskData) {
         );
         document.getElementById("verbose").checked = taskData.verbose !== 0;
         document.getElementById("compress").checked = !!taskData.compress;
-        document.getElementById("preserve_times").checked =
-            !!taskData.preserve_times;
+        document.getElementById("archive_mode").checked =
+            taskData.archive_mode !== 0;
         document.getElementById("delete_mode").checked = !!taskData.delete_mode;
         document.getElementById("excludes").value = taskData.excludes || "";
         document.getElementById("timeout").value = taskData.timeout || 0;
@@ -38,6 +38,7 @@ function openModal(title, taskData) {
         document.getElementById("dry_run").checked = taskData.dry_run !== 0;
     } else {
         document.getElementById("task-id").value = "";
+        document.getElementById("archive_mode").checked = true;
         document.getElementById("verbose").checked = true;
         document.getElementById("compress").checked = false;
         document.getElementById("delete_mode").checked = true;
@@ -62,7 +63,7 @@ function buildFormData() {
         ),
         verbose: document.getElementById("verbose").checked,
         compress: document.getElementById("compress").checked,
-        preserve_times: document.getElementById("preserve_times").checked,
+        archive_mode: document.getElementById("archive_mode").checked,
         delete_mode: document.getElementById("delete_mode").checked,
         dry_run: document.getElementById("dry_run").checked,
         excludes: document.getElementById("excludes").value,

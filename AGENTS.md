@@ -168,7 +168,7 @@ docker build -f docker/Dockerfile -t hansyou/rsync-gui:latest .
 
 - 版本号同时出现在 `pyproject.toml` 和 `index.html`（`.app-version`）中，发布时两处同步。
 - SSH 私钥口令为 write-only 机密：任何 API 响应、导出文件都不得包含口令（明文或密文）；改字段时保持「留空=不变，填入=覆盖，clear=清除」语义。
-- 新建任务默认：演习模式（dry-run）开启、排除规则预填 `.Trash-*` 与 `.DS_Store`；rsync 固定启用归档模式。
+- 新建任务默认：演习模式（dry-run）开启、排除规则预填 `.Trash-*` 与 `.DS_Store`；「归档模式」选项排首位且默认勾选（勾选= `-a`，不勾选= `-rlt`），无独立「保留修改时间」选项（`-a` 已含 `-t`）。
 - 「导出配置 / 还原配置」按钮调用 `backup.js` 的 `exportAllTasks()` / `importAllTasks()`。
 - 修改任务字段时的联动点：对应 `*_models.py`（建表 + 迁移）→ `*_routes.py`（校验/预览/CRUD）→ worker 命令构建 → 前端表单（`index.html` + 对应 js）→ `renderTaskCard()`（卡片展示）→ 备份导出/导入逻辑 → 本文件。
 - CSS 按模块拆分（见目录结构），新增样式按归属放入对应文件；颜色/圆角/阴影等一律走 `style.css` 顶部的 CSS 变量，不要写死颜色值。

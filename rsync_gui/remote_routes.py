@@ -179,9 +179,9 @@ def build_preview_commands(data):
     except (json.JSONDecodeError, TypeError):
         targets = []
     source = data.get("source", "")
-    base_cmd = build_rsync_cmd(data, remote=True)
     commands = []
     for target in targets:
+        base_cmd = build_rsync_cmd(data, remote=True, target=target)
         commands.append(" ".join(base_cmd + [source, target]))
     return commands
 

@@ -42,7 +42,7 @@ def init_db():
                 -- rsync 选项
                 verbose        BOOLEAN DEFAULT 1,
                 compress       BOOLEAN DEFAULT 1,
-                preserve_times BOOLEAN DEFAULT 0,
+                archive_mode   BOOLEAN DEFAULT 1,
                 delete_mode    BOOLEAN DEFAULT 1,
                 dry_run        BOOLEAN DEFAULT 1,
 
@@ -74,6 +74,16 @@ def migrate_db():
             conn.execute(
                 "ALTER TABLE remote_tasks ADD COLUMN ssh_key_pass_enc TEXT DEFAULT ''"
             )
+        if "archive_mode" not in columns:
+            conn.execute(
+                "ALTER TABLE remote_tasks ADD COLUMN archive_mode BOOLEAN DEFAULT 1"
+            )
+        if "preserve_times" in columns:
+            # 0.3.0 起归档模式取代保留修改时间（-a 已含 -t）
+            try:
+                conn.execute("ALTER TABLE remote_tasks DROP COLUMN preserve_times")
+            except Exception:
+                pass
         # 旧明文列 ssh_key_pass：逐行加密迁移后清空
         if "ssh_key_pass" in columns:
             rows = conn.execute(
@@ -117,7 +127,7 @@ def create_task(data):
             """
             INSERT INTO remote_tasks (name, ssh_key, ssh_key_pass_enc,
                 source, targets,
-                verbose, compress, preserve_times, delete_mode, dry_run,
+                verbose, compress, archive_mode, delete_mode, dry_run,
                 excludes, timeout, bandwidth_limit,
                 cron_expr, sort_order)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -132,7 +142,7 @@ def create_task(data):
                 data["targets"],
                 int(data.get("verbose", 1)),
                 int(data.get("compress", 1)),
-                int(data.get("preserve_times", 0)),
+                int(data.get("archive_mode", 1)),
                 int(data.get("delete_mode", 1)),
                 int(data.get("dry_run", 1)),
                 data.get("excludes", ""),
@@ -160,7 +170,7 @@ def update_task(task_id, data):
             UPDATE remote_tasks SET
                 name=?, ssh_key=?, ssh_key_pass_enc=COALESCE(?, ssh_key_pass_enc),
                 source=?, targets=?,
-                verbose=?, compress=?, preserve_times=?, delete_mode=?, dry_run=?,
+                verbose=?, compress=?, archive_mode=?, delete_mode=?, dry_run=?,
                 excludes=?, timeout=?, bandwidth_limit=?,
                 cron_expr=?,
                 updated_at=CURRENT_TIMESTAMP
@@ -174,7 +184,7 @@ def update_task(task_id, data):
                 data["targets"],
                 int(data.get("verbose", 1)),
                 int(data.get("compress", 1)),
-                int(data.get("preserve_times", 0)),
+                int(data.get("archive_mode", 1)),
                 int(data.get("delete_mode", 1)),
                 int(data.get("dry_run", 1)),
                 data.get("excludes", ""),

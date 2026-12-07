@@ -34,7 +34,7 @@ def init_db():
                 -- rsync 选项
                 verbose    BOOLEAN DEFAULT 1,
                 compress   BOOLEAN DEFAULT 0,
-                preserve_times BOOLEAN DEFAULT 0,
+                archive_mode BOOLEAN DEFAULT 1,
                 delete_mode    BOOLEAN DEFAULT 0,
                 dry_run        BOOLEAN DEFAULT 1,
 
@@ -54,7 +54,7 @@ def init_db():
 
 
 def migrate_db():
-    """迁移数据库：为旧表添加 sort_order 列（如果不存在）"""
+    """迁移数据库：为旧表添加缺失的列（如果不存在）"""
     with get_connection() as conn:
         info = conn.execute("PRAGMA table_info(tasks)").fetchall()
         columns = [row["name"] for row in info]
@@ -62,6 +62,14 @@ def migrate_db():
             conn.execute(
                 "ALTER TABLE tasks ADD COLUMN sort_order REAL NOT NULL DEFAULT 0"
             )
+        if "archive_mode" not in columns:
+            conn.execute("ALTER TABLE tasks ADD COLUMN archive_mode BOOLEAN DEFAULT 1")
+        if "preserve_times" in columns:
+            # 0.3.0 起归档模式取代保留修改时间（-a 已含 -t）
+            try:
+                conn.execute("ALTER TABLE tasks DROP COLUMN preserve_times")
+            except Exception:
+                pass
 
 
 def get_all_tasks():
@@ -87,7 +95,7 @@ def create_task(data):
         cur = conn.execute(
             """
             INSERT INTO tasks (name, source, targets,
-                               verbose, compress, preserve_times, delete_mode, dry_run,
+                               verbose, compress, archive_mode, delete_mode, dry_run,
                                excludes, timeout, bandwidth_limit,
                                cron_expr, sort_order)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -98,7 +106,7 @@ def create_task(data):
                 data["targets"],
                 int(data.get("verbose", 1)),
                 int(data.get("compress", 0)),
-                int(data.get("preserve_times", 0)),
+                int(data.get("archive_mode", 1)),
                 int(data.get("delete_mode", 0)),
                 int(data.get("dry_run", 1)),
                 data.get("excludes", ""),
@@ -117,7 +125,7 @@ def update_task(task_id, data):
             """
             UPDATE tasks SET
                 name=?, source=?, targets=?,
-                verbose=?, compress=?, preserve_times=?, delete_mode=?, dry_run=?,
+                verbose=?, compress=?, archive_mode=?, delete_mode=?, dry_run=?,
                 excludes=?, timeout=?, bandwidth_limit=?,
                 cron_expr=?,
                 updated_at=CURRENT_TIMESTAMP
@@ -129,7 +137,7 @@ def update_task(task_id, data):
                 data["targets"],
                 int(data.get("verbose", 1)),
                 int(data.get("compress", 0)),
-                int(data.get("preserve_times", 0)),
+                int(data.get("archive_mode", 1)),
                 int(data.get("delete_mode", 0)),
                 int(data.get("dry_run", 1)),
                 data.get("excludes", ""),

@@ -1,10 +1,15 @@
 """rsync 命令构建、执行、日志管理模块"""
 
+import base64
+import hashlib
+import ipaddress
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 
 from . import remote_models, secret_store
@@ -71,6 +76,119 @@ def tail_log(text, max_lines=200):
     return "\n".join(lines[-max_lines:])
 
 
+# ---- SSH 主机密钥自动信任（内网 IP） ----
+
+
+def _parse_endpoint(path):
+    """解析 user@host:port:/path 或 user@host:/path → (host, port)；本地路径返回 None"""
+    m = re.match(r"(?:[\w.-]+@)?([\w.-]+)(?::(\d+))?:", path or "")
+    if not m:
+        return None
+    return m.group(1), int(m.group(2) or 22)
+
+
+def _first_remote_endpoint(task):
+    """返回 source/targets 中第一个远程端点；全为本地路径时返回 None"""
+    for path in [task.get("source", "")] + json.loads(task.get("targets", "[]")):
+        ep = _parse_endpoint(path)
+        if ep:
+            return ep
+    return None
+
+
+def _is_lan_host(host):
+    """内网 IP 字面量（RFC1918/回环/链路本地/IPv6 ULA）→ True；域名与公网 IP → False"""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local
+
+
+def _fingerprint(key_line):
+    """known_hosts 密钥行 → OpenSSH 指纹（SHA256:...），失败返回空串"""
+    try:
+        blob = base64.b64decode(key_line.split()[2])
+        digest = base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+        return "SHA256:" + digest
+    except Exception:
+        return ""
+
+
+def _ensure_trusted_host_key(host, port):
+    """
+    内网主机密钥自动信任（TOFU，变更自动替换）：
+    ssh-keyscan 取目标当前公钥，与 ~/.ssh/known_hosts 比对——
+    无记录→追加（首次信任）；不同→ssh-keygen -R 后追加（目标可能重装）；相同→不动。
+    返回日志注记（str）或 None（无需注记 / keyscan 失败，由 accept-new 兜底）。
+    """
+    new_lines = []
+    for _ in range(3):
+        try:
+            proc = subprocess.run(
+                ["ssh-keyscan", "-T", "5", "-p", str(port), host],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            return None
+        new_lines = [
+            ln
+            for ln in proc.stdout.splitlines()
+            if ln.strip() and not ln.startswith("#")
+        ]
+        if new_lines:
+            break
+        time.sleep(1)  # ssh-keyscan 对同主机连续扫描有节流，稍候重试
+    if not new_lines:
+        return None
+
+    known_hosts = os.path.join(os.path.expanduser("~"), ".ssh", "known_hosts")
+    os.makedirs(os.path.dirname(known_hosts), exist_ok=True)
+    entry = host if port == 22 else f"[{host}]:{port}"
+
+    def keys_of(lines):
+        out = set()
+        for ln in lines:
+            fields = ln.split()
+            if len(fields) >= 3:
+                out.add((fields[1], fields[2]))
+        return out
+
+    try:
+        found = subprocess.run(
+            ["ssh-keygen", "-F", entry, "-f", known_hosts],
+            capture_output=True,
+            text=True,
+        )
+        old_lines = [
+            ln
+            for ln in found.stdout.splitlines()
+            if ln.strip() and not ln.startswith("#")
+        ]
+    except OSError:
+        return None
+
+    old_keys, new_keys = keys_of(old_lines), keys_of(new_lines)
+    if old_keys == new_keys:
+        return None  # 已信任且无变化，静默
+
+    if old_keys:
+        subprocess.run(
+            ["ssh-keygen", "-R", entry, "-f", known_hosts], capture_output=True
+        )
+        status = "主机密钥与已记录不一致（目标设备可能重装了系统），已自动替换"
+    else:
+        status = "首次连接，已自动信任其主机密钥"
+
+    with open(known_hosts, "a", encoding="utf-8") as f:
+        for ln in new_lines:
+            f.write(ln + "\n")
+    fps = sorted({fp for fp in (_fingerprint(ln) for ln in new_lines) if fp})
+    return f"{status}（{' '.join(fps)}）"
+
+
 def _prepare_ssh_askpass(passphrase):
     """
     为带密码短语的 SSH 私钥生成 SSH_ASKPASS 辅助脚本。
@@ -93,39 +211,35 @@ def _prepare_ssh_askpass(passphrase):
     return env, path
 
 
-def build_rsync_cmd(task, remote=False):
+def build_rsync_cmd(task, remote=False, target=None):
     """
     根据任务配置构建 rsync 命令参数列表。
-    固定以 -a 开头，再根据字段动态追加其他选项。
+    归档模式勾选时用 -a，否则用 -rlt；再根据字段动态追加其他选项。
+    remote 时传入 target 可精确解析本次连接的主机/端口。
     """
-    cmd = ["rsync", "-a"]
+    cmd = ["rsync", "-a" if task.get("archive_mode", 1) else "-rlt"]
 
     if remote:
-        # SSH 连接：-e "ssh [-p PORT] [-i KEY]"
-        # 从 source/targets 中解析 host:port
-        import re
-
-        hosts = set()
-        ports = set()
-        for path in [task.get("source", "")] + json.loads(task.get("targets", "[]")):
-            m = re.match(r"(?:[\w.-]+@)?([\w.-]+)(?::(\d+))?:", path)
-            if m:
-                hosts.add(m.group(1))
-                if m.group(2):
-                    ports.add(int(m.group(2)))
-        if hosts:
-            port = max(ports) if ports else 22
+        # SSH 连接：-e "ssh [-p PORT] [-i KEY] [-o StrictHostKeyChecking=accept-new]"
+        ep = (
+            _parse_endpoint(target)
+            or _parse_endpoint(task.get("source", ""))
+            or _first_remote_endpoint(task)
+        )
+        if ep:
+            host, port = ep
             ssh_opts = ["ssh", f"-p {port}"]
             if task.get("ssh_key"):
                 ssh_opts.append(f"-i {task['ssh_key']}")
+            if _is_lan_host(host):
+                # 内网 IP：未知主机密钥自动信任（兜底，预检已处理常规情况）
+                ssh_opts.append("-o StrictHostKeyChecking=accept-new")
             cmd.extend(["-e", " ".join(ssh_opts)])
 
     if task.get("verbose"):
         cmd.append("-v")
     if task.get("compress"):
         cmd.append("-z")
-    if task.get("preserve_times"):
-        cmd.append("-t")
     if task.get("delete_mode"):
         cmd.append("--delete")
     if task.get("dry_run"):
@@ -194,9 +308,7 @@ def run_task(task_id, socketio=None, remote=False):
     key = _log_key(task_id, remote=remote)
     task_logs[key] = log_entry
 
-    # 构建命令
-    cmd = build_rsync_cmd(task, remote=remote)
-
+    # 构建命令（逐目标解析连接主机）
     try:
         targets = json.loads(task["targets"])
     except (json.JSONDecodeError, TypeError):
@@ -223,7 +335,29 @@ def run_task(task_id, socketio=None, remote=False):
             popen_env = {**os.environ, **extra_env}
 
     for target in targets:
-        full_cmd = cmd + [source, target]
+        # 内网 IP 目标：自动信任/替换主机密钥（域名与公网 IP 保持手动）
+        if remote:
+            ep = _parse_endpoint(target) or _parse_endpoint(source)
+            if ep and _is_lan_host(ep[0]):
+                note = _ensure_trusted_host_key(*ep)
+                if note:
+                    line = f"[主机密钥] {ep[0]}:{ep[1]} {note}\n"
+                    log_entry["output"] += line
+                    if socketio:
+                        socketio.emit(
+                            "log_update",
+                            {
+                                "task_id": task_id,
+                                "line": line,
+                                "remote": remote,
+                                "rclone": False,
+                            },
+                        )
+
+        full_cmd = build_rsync_cmd(task, remote=remote, target=target) + [
+            source,
+            target,
+        ]
 
         try:
             proc = subprocess.Popen(
@@ -262,6 +396,22 @@ def run_task(task_id, socketio=None, remote=False):
                     f"\n[错误] 目标 {target} 同步失败，退出码: {proc.returncode}\n"
                 )
                 log_entry["output"] += error_line
+
+                # 主机密钥校验失败时给出修复指引
+                out = log_entry["output"]
+                if (
+                    "Host key verification failed" in out
+                    or "REMOTE HOST IDENTIFICATION HAS CHANGED" in out
+                ) and "[提示]" not in out:
+                    ep = _parse_endpoint(target) or _parse_endpoint(source)
+                    h, p = ep if ep else ("host", 22)
+                    log_entry["output"] += (
+                        f"\n[提示] {h} 主机密钥未通过校验。\n"
+                        f"  1) 若目标设备重装过系统，可改用内网 IP 作为地址，"
+                        f"启用主机密钥自动信任；\n"
+                        f"  2) 或手动执行一次 ssh -p {p} user@{h}，"
+                        f"确认接受密钥后重试。\n"
+                    )
 
         except FileNotFoundError:
             _running_procs.pop(key, None)
